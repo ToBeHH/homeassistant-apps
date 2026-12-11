@@ -22,6 +22,14 @@ def fake_extractor():
     return maps.Extractor(command=[sys.executable, FAKE], poll=0.05)
 
 
+def build_key(days_ago=0):
+    """A Protomaps build key dated relative to today. sync.run() judges the age
+    of a build by the real clock, so fixed dates would age out of the update
+    window and break the tests one day."""
+    day = datetime.date.today() - datetime.timedelta(days=days_ago)
+    return f"{day:%Y%m%d}.pmtiles"
+
+
 class ParseTest(unittest.TestCase):
     def test_predefined_and_zoom_override(self):
         self.assertEqual(maps.parse("world", REGIONS), REGIONS["world"])
@@ -187,7 +195,8 @@ class SyncMapsTest(unittest.TestCase):
         )
         return sync.run(sync.Options(raw), self.status, sources)
 
-    def serve(self, s, key="20261024.pmtiles"):
+    def serve(self, s, key=None):
+        key = key or build_key(1)
         s.files["/builds.json"] = json.dumps([{"key": key}]).encode()
 
     def test_extract_index_and_rerun(self):
@@ -200,13 +209,14 @@ class SyncMapsTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(maps_dir)), ["index.json", "world.pmtiles"])
         with open(os.path.join(maps_dir, "index.json")) as f:
             index = json.load(f)
-        self.assertEqual(index["regions"]["world"]["build"], "20261024.pmtiles")
+        self.assertEqual(index["regions"]["world"]["build"], build_key(1))
         self.assertEqual(index["regions"]["world"]["size"], 7000)
         self.assertEqual(self.status.data["items"]["map:world"]["state"], "current")
 
         mtime = os.path.getmtime(os.path.join(maps_dir, "world.pmtiles"))
         with Server() as s:
-            self.serve(s, key="20261025.pmtiles")
+            # One day newer, but far from the 30 days that trigger an update.
+            self.serve(s, key=build_key(0))
             self.assertTrue(self.run_sync(s))
         self.assertEqual(os.path.getmtime(os.path.join(maps_dir, "world.pmtiles")), mtime)
 
